@@ -6,7 +6,7 @@
 
 import re, sqlite3, zipfile, shutil
 from xml.etree import ElementTree as ET
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List
 
@@ -104,7 +104,7 @@ def extract_records(docx_path: str) -> List[dict]:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """初始化数据库表结构。"""
+    """初始化数据库表结构（包含参数来源、更新日志等运行所需表）。"""
     conn.execute("""CREATE TABLE IF NOT EXISTS materials (
       id INTEGER PRIMARY KEY, section INTEGER, name TEXT NOT NULL, grade TEXT, category TEXT,
       tensile_strength_mpa REAL, yield_strength_mpa REAL, elastic_modulus_gpa REAL,
@@ -114,14 +114,86 @@ def init_db(conn: sqlite3.Connection) -> None:
       elongation_percent REAL,
       toughness TEXT, wear_resistance TEXT, corrosion_resistance TEXT, machinability TEXT,
       weldability TEXT, heat_treatment TEXT, cost TEXT, typical_uses TEXT, raw_text TEXT NOT NULL,
-      source TEXT NOT NULL)""")
-    conn.commit()
+      source TEXT NOT NULL, price_cny_per_kg REAL)""")
+    existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(materials)")}
+    if "price_cny_per_kg" not in existing_cols:
+        conn.execute("ALTER TABLE materials ADD COLUMN price_cny_per_kg REAL")
     conn.execute("""CREATE TABLE IF NOT EXISTS external_properties (
       id INTEGER PRIMARY KEY, material_grade TEXT NOT NULL, property_key TEXT NOT NULL,
       value REAL, unit TEXT, condition TEXT NOT NULL, source_url TEXT NOT NULL,
       source_title TEXT NOT NULL, accessed_at TEXT NOT NULL,
       UNIQUE(material_grade, property_key, condition, source_url))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS parameter_sources (
+      id integer primary key, material_id integer not null, parameter_key text not null,
+      value real, min_value real, max_value real, original_value text, original_unit text,
+      normalized_value real, normalized_unit text, source_name text not null, source_url text not null,
+      source_type text not null, standard text, material_condition text, data_date text,
+      retrieved_date text not null, confidence text not null, original_text text,
+      status text not null default 'accepted', foreign key(material_id) references materials(id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_parameter_sources_material ON parameter_sources(material_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS material_update_log (
+      id integer primary key, update_time text not null, material_id integer, parameter_key text,
+      old_value text, new_value text, unit text, source_url text, standard text,
+      material_condition text, action text not null, program_version text not null)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS material_update_runs (
+      id integer primary key, run_time text not null, backup_path text not null,
+      status text not null, updated_count integer not null, reference_only_count integer not null,
+      failed_count integer not null)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS material_states (
+      id INTEGER PRIMARY KEY, material_id INTEGER NOT NULL, grade TEXT, heat_treatment TEXT,
+      supply_state TEXT NOT NULL DEFAULT '', size_state TEXT NOT NULL DEFAULT '',
+      condition_text TEXT NOT NULL DEFAULT '', is_default INTEGER NOT NULL DEFAULT 0,
+      source TEXT, UNIQUE(material_id, grade, heat_treatment, supply_state, size_state, condition_text),
+      FOREIGN KEY(material_id) REFERENCES materials(id))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_material_states_material ON material_states(material_id)")
     conn.commit()
+
+def sync_material_states(conn: sqlite3.Connection) -> int:
+    """从材料表与 accepted 条件回填结构化状态记录（牌号/热处理/供应/尺寸/状态条件）。"""
+    init_db(conn)
+    mats = conn.execute("SELECT id, grade, heat_treatment, source FROM materials ORDER BY id").fetchall()
+    conds = {}
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT material_id, trim(material_condition) FROM parameter_sources "
+            "WHERE status='accepted' AND parameter_key != 'price_cny_per_kg' "
+            "AND material_condition IS NOT NULL AND trim(material_condition) != ''"
+        ).fetchall()
+        for mid, cond in rows:
+            conds.setdefault(mid, [])
+            if cond not in conds[mid]:
+                conds[mid].append(cond)
+    except sqlite3.OperationalError:
+        conds = {}
+    conn.execute("DELETE FROM material_states")
+    count = 0
+    for mid, grade, heat, source in mats:
+        options = conds.get(mid) or [""]
+        for i, cond in enumerate(options):
+            conn.execute(
+                "INSERT INTO material_states(material_id, grade, heat_treatment, supply_state, "
+                "size_state, condition_text, is_default, source) VALUES(?,?,?,?,?,?,?,?)",
+                (mid, grade, heat, "", "", cond, 1 if i == 0 else 0, source),
+            )
+            count += 1
+    conn.commit()
+    return count
+
+
+def _backup_database(db_path, tag: str) -> Optional[Path]:
+    """写库前把现有数据库复制到 data/backups/，返回备份路径。"""
+    db_path = Path(db_path)
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return None
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    bak = BACKUP_DIR / f"materials_backup_before_{tag}_{ts}.db"
+    n = 1
+    while bak.exists():
+        n += 1
+        bak = BACKUP_DIR / f"materials_backup_before_{tag}_{ts}_{n}.db"
+    shutil.copy2(db_path, bak)
+    return bak
 
 
 def _insert(conn: sqlite3.Connection, record: dict) -> None:
@@ -132,16 +204,30 @@ def _insert(conn: sqlite3.Connection, record: dict) -> None:
     conn.execute(sql, [record[c] for c in cols])
 
 
-def import_docx(docx_path: str, db_path: str = str(DEFAULT_DB)) -> str:
-    """导入 DOCX 材料文档。"""
+def import_docx(docx_path: str, db_path: str = str(DEFAULT_DB), backup: bool = True) -> str:
+    """导入 DOCX 材料文档：先解析，再备份，最后在单个事务中替换材料表。"""
     records = extract_records(docx_path)
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    init_db(conn)
-    conn.execute("DELETE FROM materials")
-    for r in records:
-        _insert(conn, {**r, "source": str(docx_path)})
-    conn.commit(); conn.close()
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if backup:
+        bak = _backup_database(db_path, "docx_import")
+        if bak:
+            print(f"已备份数据库：{bak}")
+    conn = sqlite3.connect(str(db_path))
+    try:
+        init_db(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM parameter_sources")
+            conn.execute("DELETE FROM materials")
+            for r in records:
+                _insert(conn, {**r, "source": str(docx_path)})
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    finally:
+        conn.close()
     return f"已导入 {len(records)} 种材料"
 
 
@@ -168,73 +254,104 @@ def _num(v: Any) -> Optional[float]:
         return None
 
 
+def _xls_record(vals: List[Any], source_name: str) -> Optional[dict]:
+    """把 XLS 一行（10 列）转换为材料记录。
+
+    源表列含义（按历史数据反推核对）：
+      1 名称, 2 弹性模量 N/m^2, 3 泊松比, 4 密度 kg/m^3, 5 剪切模量 N/m^2,
+      6 抗拉强度 N/m^2, 7 屈服强度 N/m^2, 8 热膨胀 /K, 9 比热, 10 热导率。
+    源表没有疲劳强度列，因此 fatigue_strength_mpa 始终为 None。
+    """
+    name_raw = vals[0] if vals else None
+    if not name_raw:
+        return None
+    name, grade = _parse_name_grade(name_raw)
+    e_mod, poisson, density, shear, rm, re_, exp_coef, heat_cap, therm_cond = (
+        _num(v) for v in list(vals[1:10]) + [None] * max(0, 10 - len(vals))
+    )
+    tensile_mpa = rm / 1e6 if rm and rm > 0 else None
+    yield_mpa = re_ / 1e6 if re_ and re_ > 0 else None
+    if yield_mpa is not None and tensile_mpa is not None and yield_mpa >= tensile_mpa:
+        yield_mpa = None
+    return {
+        "section": 99, "name": name, "grade": grade or None, "category": "金属材料",
+        "tensile_strength_mpa": tensile_mpa,
+        "yield_strength_mpa": yield_mpa,
+        "elastic_modulus_gpa": e_mod / 1e9 if e_mod and e_mod > 0 else None,
+        "density_g_cm3": density / 1000 if density and density > 0 else None,
+        "fatigue_strength_mpa": None,
+        "thermal_expansion_um_mk": exp_coef * 1e6 if exp_coef and exp_coef > 0 else None,
+        "thermal_conductivity_w_mk": therm_cond if therm_cond and therm_cond > 0 else None,
+        "raw_text": (f"弹性模量={e_mod} N/m^2, 泊松比={poisson}, 密度={density} kg/m^3, "
+                     f"剪切模量={shear} N/m^2, 抗拉={rm} N/m^2, 屈服={re_} N/m^2, "
+                     f"热膨胀={exp_coef}/K, 比热={heat_cap} J/(kg.K), 热导={therm_cond} W/(m.k)"),
+        "source": f"XLS 导入：{source_name}",
+    }
+
+
 def import_xls(xls_path: str, db_path: str = str(DEFAULT_DB), backup: bool = True) -> Tuple[int, int]:
     """从 XLS 批量导入材料到 SQLite 数据库（需系统已安装 Excel）。
-    单位换算：N/m^2 -> MPa(GPa)，kg/m^3 -> g/cm^3，/Kelven -> um/(m·K)。
+
+    先读取 Excel，再在单个事务中写库；中途失败会回滚并确保关闭 Excel 进程。
     """
     import win32com.client
 
     xls_path = str(xls_path)
-    db_path = str(db_path)
-    if backup and Path(db_path).exists():
-        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        bak = BACKUP_DIR / f"materials_backup_before_xls_import_{date.today().isoformat()}.db"
-        shutil.copy2(db_path, bak)
-        print(f"已备份数据库：{bak}")
+    if backup:
+        bak = _backup_database(db_path, "xls_import")
+        if bak:
+            print(f"已备份数据库：{bak}")
 
-    xl = win32com.client.Dispatch("Excel.Application")
-    xl.Visible = False
-    xl.DisplayAlerts = False
-    wb = xl.Workbooks.Open(xls_path)
-    ws = wb.Worksheets(1)
+    xl = None
+    wb = None
+    try:
+        xl = win32com.client.Dispatch("Excel.Application")
+        xl.Visible = False
+        xl.DisplayAlerts = False
+        wb = xl.Workbooks.Open(xls_path)
+        ws = wb.Worksheets(1)
 
-    n_rows = ws.UsedRange.Rows.Count
-    print(f"Excel 读取：{n_rows} 行，{ws.UsedRange.Columns.Count} 列")
+        n_rows = ws.UsedRange.Rows.Count
+        print(f"Excel 读取：{n_rows} 行，{ws.UsedRange.Columns.Count} 列")
+        rows = [[ws.Cells(r, c).Value for c in range(1, 11)] for r in range(2, n_rows + 1)]
+    finally:
+        if wb is not None:
+            try:
+                wb.Close(False)
+            except Exception:
+                pass
+        if xl is not None:
+            try:
+                xl.Quit()
+            except Exception:
+                pass
 
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
     inserted = 0
     skipped = 0
-
-    for r in range(2, n_rows + 1):
-        name_raw = ws.Cells(r, 1).Value
-        if not name_raw:
-            continue
-        name, grade = _parse_name_grade(name_raw)
-
-        e_mod = _num(ws.Cells(r, 2).Value)
-        poisson = _num(ws.Cells(r, 3).Value)
-        density = _num(ws.Cells(r, 4).Value)
-        tensile = _num(ws.Cells(r, 5).Value)
-        yield_s = _num(ws.Cells(r, 6).Value)
-        fatigue = _num(ws.Cells(r, 7).Value)
-        exp_coef = _num(ws.Cells(r, 8).Value)
-        heat_cap = _num(ws.Cells(r, 9).Value)
-        therm_cond = _num(ws.Cells(r, 10).Value)
-
-        cur.execute("SELECT id FROM materials WHERE grade=? OR name=? LIMIT 1", (grade or name, name))
-        if cur.fetchone():
-            skipped += 1
-            continue
-
-        _insert(conn, {
-            "section": 99, "name": name, "grade": grade or None, "category": "金属材料",
-            "tensile_strength_mpa": tensile / 1e6 if tensile else None,
-            "yield_strength_mpa": yield_s / 1e6 if yield_s else None,
-            "elastic_modulus_gpa": e_mod / 1e9 if e_mod else None,
-            "density_g_cm3": density / 1000 if density else None,
-            "fatigue_strength_mpa": fatigue / 1e6 if fatigue and fatigue > 0 else None,
-            "thermal_expansion_um_mk": exp_coef * 1e6 if exp_coef else None,
-            "thermal_conductivity_w_mk": therm_cond,
-            "raw_text": (f"弹性模量={e_mod} N/m^2, 泊松比={poisson}, 密度={density} kg/m^3, "
-                         f"抗拉={tensile} N/m^2, 屈服={yield_s} N/m^2, 疲劳={fatigue} N/m^2, "
-                         f"热膨胀={exp_coef}/K, 比热={heat_cap} J/(kg.K), 热导={therm_cond} W/(m.k)"),
-            "source": f"XLS 导入：{Path(xls_path).name}",
-        })
-        inserted += 1
-
-    conn.commit(); conn.close()
-    wb.Close(False); xl.Quit()
+    try:
+        init_db(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.cursor()
+            for vals in rows:
+                record = _xls_record(vals, Path(xls_path).name)
+                if record is None:
+                    continue
+                cur.execute("SELECT id FROM materials WHERE grade=? OR name=? LIMIT 1",
+                            (record["grade"] or record["name"], record["name"]))
+                if cur.fetchone():
+                    skipped += 1
+                    continue
+                _insert(conn, record)
+                inserted += 1
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    finally:
+        conn.close()
     print(f"导入完成：新增 {inserted} 条，跳过重复 {skipped} 条")
     return inserted, skipped
 
