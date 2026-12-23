@@ -1,0 +1,392 @@
+{
+  "version": 1,
+  "description": "按零件族组织的选材规则包：权重、关键数据、方向、筛选与工程提示。资料用于初步选型，不替代标准校核。",
+  "directions": {
+    "lightweight": "inverse",
+    "thermal_expansion": "inverse"
+  },
+  "process_weights": {
+    "机加工": {"machinability": 2},
+    "车削": {"machinability": 2},
+    "铣削": {"machinability": 2},
+    "钻削": {"machinability": 1},
+    "磨削": {"machinability": 1, "hardness": 1},
+    "焊接": {"weldability": 3},
+    "铸造": {"casting": 3},
+    "锻造": {"forging": 3},
+    "冲压": {"stamping": 3, "ductility": 1},
+    "热处理": {"heat_treatment": 3},
+    "表面处理": {"surface_treatment": 3}
+  },
+  "families": {
+    "generic": {
+      "name": "通用零件",
+      "aliases": ["其他"],
+      "focus": "未指定零件族时沿用通用权重，不在缺少依据时做零件专属淘汰。",
+      "rationale": "通用路径保持基础权重、基础权重表与用户显式指标权重，仅适用通用硬过滤。",
+      "weights": {},
+      "generic": true,
+      "critical_metrics": [],
+      "warnings": [],
+      "sources": []
+    },
+    "shaft": {
+      "name": "轴类/连杆传动件",
+      "aliases": ["轴", "轴类", "齿轮轴", "销轴", "连杆", "曲轴"],
+      "focus": "屈服与抗拉强度、弯曲/扭转疲劳、抗冲击、表面硬度、可加工性",
+      "rationale": "轴和连杆以弯扭组合、疲劳和键槽/轴肩应力集中为主要失效风险；调质钢的屈强比和疲劳强度比单纯追求抗拉极限更有意义，刚度还受几何尺寸控制。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 5, "hardness": 3, "stiffness": 3, "fatigue": 5,
+        "wear": 3, "toughness": 4, "impact": 3, "ductility": 2,
+        "corrosion": 1, "lightweight": 1, "machinability": 3,
+        "forging": 1, "heat_treatment": 2, "surface_treatment": 2,
+        "cost": 2, "high_temp": 1
+      },
+      "critical_metrics": ["strength", "fatigue"],
+      "exclude_tool_steels": true,
+      "warnings": [
+        "轴类需按扭矩/弯矩校核屈服与疲劳，并关注键槽、轴肩等应力集中；库内缺少缺口疲劳与表面状态数据。"
+      ],
+      "sources": [
+        {"title": "Shigley's Mechanical Engineering Design, Chapter 7: Shafts", "url": "https://highered.mheducation.com/sites/dl/free/0070668612/365766/chapter07.pdf"},
+        {"title": "IIT Kharagpur, Chapter 5: Shaft Design", "url": "https://facweb.iitkgp.ac.in/~jeevanjyoti/teaching/dome/2025/notes/shaft_design.pdf"}
+      ]
+    },
+    "gear": {
+      "name": "齿轮/蜗杆/凸轮传动件",
+      "aliases": ["齿轮", "蜗杆", "凸轮"],
+      "focus": "表面硬度与耐磨、弯曲/接触疲劳、芯部强度、热处理与尺寸精度",
+      "rationale": "齿轮的主要失效模式是齿根弯曲疲劳、齿面点蚀/接触疲劳和磨损；材料选择必须同时考虑芯部强度、表面硬度及热处理质量，不能只看抗拉强度。",
+      "strength_basis": "tensile",
+      "weights": {
+        "strength": 4, "hardness": 5, "stiffness": 2, "fatigue": 5,
+        "wear": 5, "toughness": 3, "impact": 2, "ductility": 1,
+        "corrosion": 1, "lightweight": 1, "machinability": 3,
+        "forging": 1, "heat_treatment": 4, "surface_treatment": 2,
+        "cost": 2, "high_temp": 1
+      },
+      "critical_metrics": ["hardness", "fatigue"],
+      "exclude_tool_steels": true,
+      "warnings": [
+        "齿轮应按 GB/T 3480 / ISO 6336 分别校核齿根弯曲疲劳与齿面接触疲劳，并确认芯部硬度、硬化层深度和热处理质量；库内缺少接触疲劳与硬化层数据。"
+      ],
+      "sources": [
+        {"title": "Herring, Gear Heat Treatment: The Influence of Materials and Geometry", "url": "https://ik.imagekit.io/agmamedia/gt/issues/0304x/herring.pdf"},
+        {"title": "ANSI/AGMA 2004-C08 Gear Materials, Heat Treatment and Processing Manual (preview)", "url": "https://webstore.ansi.org/preview-pages/AGMA/preview_ANSI+AGMA+2004-C08+(R2020).pdf"}
+      ]
+    },
+    "fastener": {
+      "name": "螺纹紧固件",
+      "aliases": ["螺栓", "螺母", "紧固件"],
+      "focus": "屈服/保证强度、拉伸与疲劳、塑性储备、耐腐蚀与预紧可靠性",
+      "rationale": "紧固件按性能等级控制抗拉、保证应力和屈服强度，同时要求一定断后伸长率以储备塑性；疲劳、腐蚀和预紧力会显著影响实际寿命，不能只追求更高强度等级。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 5, "hardness": 3, "stiffness": 2, "fatigue": 4,
+        "wear": 2, "toughness": 3, "impact": 2, "ductility": 3,
+        "corrosion": 4, "lightweight": 1, "machinability": 2,
+        "forging": 1, "stamping": 1, "heat_treatment": 2,
+        "surface_treatment": 3, "cost": 2, "high_temp": 1
+      },
+      "critical_metrics": ["strength", "ductility"],
+      "exclude_tool_steels": true,
+      "screening": [
+        {
+          "field": "elongation_percent",
+          "op": ">=",
+          "value": 8.0,
+          "on_violation": "reject",
+          "on_missing": "warn",
+          "message": "延伸率低于 8%，不满足紧固件基本塑性储备（初筛）",
+          "missing_message": "缺少延伸率数据，无法确认紧固件塑性储备"
+        },
+        {
+          "field": "hardness_hb",
+          "op": "<=",
+          "value": 450.0,
+          "on_violation": "reject",
+          "on_missing": "ignore",
+          "message": "硬度过高（超过约 450 HB），紧固件氢脆/延迟断裂风险高（初筛）"
+        }
+      ],
+      "warnings": [
+        "紧固件需按 ISO 898-1 等标准确认性能等级、保证载荷与预紧/疲劳；库内缺少保证应力、疲劳和腐蚀等级数据。"
+      ],
+      "sources": [
+        {"title": "ECSS-E-HB-32-23A Rev.1, Threaded fasteners handbook", "url": "https://ecss.nl/wp-content/uploads/2023/02/ECSS-E-HB-32-23A-Rev.1(6February2023).pdf"},
+        {"title": "RoyMech, Fastener Selection Guide", "url": "https://www.roymech.co.uk/Useful_Tables/Screws/fastener-selection-guide/"}
+      ]
+    },
+    "spring": {
+      "name": "弹簧/弹性件",
+      "aliases": ["弹簧", "密封/弹性零件"],
+      "focus": "弹性极限/屈服强度、疲劳、弹性储能、应力松弛、耐蚀与表面质量",
+      "rationale": "弹簧材料需要高弹性极限、高疲劳强度和低模量以获得更大弹性储能，同时关注表面缺陷、腐蚀和高温松弛；库内没有弹性极限与松弛数据，因此用屈服强度、疲劳和弹性比能指数作近似初筛。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 5, "hardness": 2, "stiffness": 2, "fatigue": 5,
+        "wear": 1, "toughness": 3, "impact": 2, "ductility": 2,
+        "elasticity": 5, "corrosion": 3, "lightweight": 2,
+        "machinability": 2, "stamping": 1, "heat_treatment": 3,
+        "surface_treatment": 3, "cost": 2, "high_temp": 1,
+        "magnetic": 1, "specific_resilience": 3
+      },
+      "critical_metrics": ["strength", "fatigue"],
+      "exclude_tool_steels": true,
+      "screening": [
+        {
+          "field": "hardness_hb",
+          "op": "<=",
+          "value": 650.0,
+          "on_violation": "reject",
+          "on_missing": "ignore",
+          "message": "硬度过高（超过约 650 HB），弹簧脆断与应力松弛风险高（初筛）"
+        }
+      ],
+      "warnings": [
+        "弹簧以弹性极限、疲劳和应力松弛为核心；库内缺少松弛、表面质量与弹簧钢标准数据，弹性比能指数仅作近似比较。"
+      ],
+      "sources": [
+        {"title": "RoyMech, Spring Materials", "url": "https://www.roymech.co.uk/Useful_Tables/Springs/Springs_Materials.html"},
+        {"title": "Associated Spring, Spring Design Guide 2025", "url": "https://www.amft.com/docs/Associated-Springs-Spring-Guide-2025.pdf"}
+      ]
+    },
+    "structure": {
+      "name": "承载结构件",
+      "aliases": ["底板", "支架", "框架", "机架", "焊接结构件", "法兰"],
+      "focus": "比刚度 E/ρ、比强度 σ/ρ、刚度与稳定性、焊接性、轻量化与成本",
+      "rationale": "承载框架和支架在挠度/屈曲控制时，材料效率由 E/ρ 决定；强度控制时由 σ/ρ 决定。仅看绝对值会偏向高密度钢材，忽略轻质材料的减重收益，但节点与焊缝必须另行校核。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 3, "hardness": 1, "stiffness": 5, "stability": 4,
+        "fatigue": 2, "toughness": 3, "impact": 2, "ductility": 2,
+        "corrosion": 2, "lightweight": 4, "machinability": 2,
+        "weldability": 5, "casting": 1, "forging": 1, "stamping": 1,
+        "heat_treatment": 1, "surface_treatment": 1, "cost": 4,
+        "maintenance_cost": 1, "high_temp": 1,
+        "specific_stiffness": 4, "specific_strength": 3
+      },
+      "critical_metrics": ["strength", "stiffness"],
+      "warnings": [
+        "结构件常由刚度或屈曲控制而非强度控制；比刚度=E/ρ、比强度=σ/ρ 仅用于初筛，焊缝、节点和稳定性需另行校核；铍、镁、钛等比刚度领先材料需核实成本、供货与加工防护。"
+      ],
+      "sources": [
+        {"title": "Springer, Light weighting opportunities and material choice for frame structures", "url": "https://link.springer.com/article/10.1007/s40436-015-0103-8"},
+        {"title": "Aluminum Alloys: Guide to Selection and Use", "url": "https://turn2engineering.com/civil-engineering/structural-engineering/aluminum-alloys"}
+      ]
+    },
+    "enclosure": {
+      "name": "壳体/箱体/轴承座",
+      "aliases": ["外壳", "箱体", "轴承座"],
+      "focus": "刚度与稳定性、减振、铸造/加工性、成本、耐蚀与热性能",
+      "rationale": "壳体和箱体一般由刚度、精度保持和减振控制，铸造件还受流动性、收缩与气孔影响；轴承座需要兼顾刚度、稳定性和加工成本。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 3, "hardness": 2, "stiffness": 5, "stability": 4,
+        "fatigue": 2, "wear": 2, "toughness": 2, "impact": 2,
+        "ductility": 2, "corrosion": 3, "lightweight": 3,
+        "machinability": 4, "weldability": 2, "casting": 5,
+        "forging": 1, "stamping": 2, "heat_treatment": 1,
+        "surface_treatment": 2, "cost": 4, "maintenance_cost": 1,
+        "high_temp": 1, "thermal_conductivity": 2, "thermal_expansion": 1,
+        "specific_stiffness": 3
+      },
+      "critical_metrics": ["stiffness", "strength"],
+      "warnings": [
+        "壳体/箱体需校核刚度、固有频率/减振与连接密封；铸造件还需确认流动性、收缩与气孔风险；对铍等特殊材料还需核实成本、毒性与加工防护。"
+      ],
+      "sources": [
+        {"title": "Steel Founders' Society of America, Alloy Characteristics Affect Casting Design", "url": "https://www.sfsa.org/subject-areas/education/information-for-casting-designers/alloy-characteristics-affect-casting-design/"},
+        {"title": "European Aluminium, Cast Alloys and Products", "url": "https://european-aluminium.eu/wp-content/uploads/2022/11/aam-products-6-cast-alloys-and-products.pdf"}
+      ]
+    },
+    "guide": {
+      "name": "导向/摩擦磨损件",
+      "aliases": ["丝杠", "导轨", "滑块", "套筒", "耐磨件", "耐磨零件"],
+      "focus": "表面硬度、耐磨、强度与韧性匹配、疲劳、热处理/表面处理、尺寸稳定性",
+      "rationale": "磨粒磨损与滑动磨损通常随硬度提高而改善，但冲击工况需要足够韧性避免崩裂；丝杠/导轨还要求尺寸稳定性和热处理/表面硬化质量。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 3, "hardness": 5, "stiffness": 3, "stability": 3,
+        "fatigue": 3, "wear": 5, "toughness": 3, "impact": 2,
+        "ductility": 2, "corrosion": 2, "lightweight": 1,
+        "machinability": 3, "forging": 1, "heat_treatment": 4,
+        "surface_treatment": 4, "cost": 2, "maintenance_cost": 1,
+        "high_temp": 1, "thermal_expansion": 1
+      },
+      "critical_metrics": ["hardness", "strength"],
+      "warnings": [
+        "耐磨件不能只看硬度：冲击/磨粒磨损工况还需硬度与韧性的匹配，并确认硬化层深度、润滑和污染条件；库内缺少磨损试验与硬化层数据。"
+      ],
+      "sources": [
+        {"title": "Ovako, Understanding Wear Mechanisms", "url": "https://www.ovako.com/globalassets/steel-portfolio/brands/wr-steel_understanding_wear_mechanisms.pdf"},
+        {"title": "Chintha, Metallurgical aspects of steels designed to resist abrasion and impact-abrasion wear", "url": "https://www.tandfonline.com/doi/full/10.1080/02670836.2019.1615669"}
+      ]
+    },
+    "casting": {
+      "name": "铸造零件",
+      "aliases": ["铸件"],
+      "focus": "铸造性、流动性与收缩/气孔风险、加工性、成本、刚度与强度",
+      "rationale": "铸件选材首先受合金流动性、凝固收缩、热裂与气孔敏感性限制，其次才是强度、刚度和加工成本；库内没有结构化铸造性数据，推荐只能作为初步力学筛选。",
+      "strength_basis": "tensile",
+      "weights": {
+        "strength": 3, "hardness": 2, "stiffness": 3, "stability": 3,
+        "fatigue": 1, "wear": 1, "toughness": 1, "impact": 1,
+        "ductility": 1, "corrosion": 2, "lightweight": 2,
+        "machinability": 3, "casting": 5, "heat_treatment": 2,
+        "surface_treatment": 1, "cost": 4, "maintenance_cost": 1,
+        "high_temp": 1, "thermal_conductivity": 2, "thermal_expansion": 1
+      },
+      "critical_metrics": ["strength"],
+      "exclude_tool_steels": true,
+      "warnings": [
+        "铸件需确认合金流动性、凝固收缩/气孔倾向与最小壁厚；库内没有结构化铸造性数据，推荐主要依据力学性能，必须由铸造厂复核工艺。"
+      ],
+      "sources": [
+        {"title": "Steel Founders' Society of America, Alloy Characteristics Affect Casting Design", "url": "https://www.sfsa.org/subject-areas/education/information-for-casting-designers/alloy-characteristics-affect-casting-design/"},
+        {"title": "European Aluminium, Cast Alloys and Products", "url": "https://european-aluminium.eu/wp-content/uploads/2022/11/aam-products-6-cast-alloys-and-products.pdf"}
+      ]
+    },
+    "forging": {
+      "name": "锻造零件",
+      "aliases": ["锻件"],
+      "focus": "强度、冲击/断裂韧性、疲劳、塑性、锻造性、淬透性与热处理",
+      "rationale": "锻件通常用于要求高强度、冲击韧性和疲劳寿命的零件；除强度外必须保留足够塑性与冲击功，并关注截面淬透性和锻造流线。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 5, "hardness": 2, "stiffness": 2, "fatigue": 4,
+        "wear": 2, "toughness": 4, "impact": 4, "ductility": 3,
+        "corrosion": 1, "lightweight": 1, "machinability": 3,
+        "weldability": 1, "forging": 5, "heat_treatment": 4,
+        "surface_treatment": 1, "cost": 3, "high_temp": 1
+      },
+      "critical_metrics": ["strength", "ductility"],
+      "warnings": [
+        "锻件性能受流线方向、锻造比和热处理影响；库内缺少锻造性与截面淬透性数据，需锻造厂确认。"
+      ],
+      "sources": [
+        {"title": "Forging Industry Association, Product Design Guide for Forging", "url": "https://www.forging.org/Common/Uploaded%20files/Design%20Engineering%20Center/Product%20Design%20Guide%20for%20Forging.pdf"},
+        {"title": "Scotforge, How to select the best grade of steel", "url": "https://www.scotforge.com/post/how-to-choose-steel-grades"}
+      ]
+    },
+    "stamping": {
+      "name": "冲压/钣金件",
+      "aliases": ["冲压件"],
+      "focus": "成形性（延伸率）、塑性、加工硬化/回弹、冲压性、成本与轻量化",
+      "rationale": "冲压选材的关键是室温成形性：断后伸长率越高、屈强比和回弹越可控，越不易开裂；高强钢还需关注边部开裂和最小弯曲半径。",
+      "strength_basis": "tensile",
+      "weights": {
+        "strength": 3, "hardness": 1, "stiffness": 3, "stability": 1,
+        "fatigue": 2, "toughness": 2, "impact": 2, "ductility": 5,
+        "corrosion": 1, "lightweight": 3, "machinability": 1,
+        "weldability": 2, "stamping": 5, "heat_treatment": 1,
+        "surface_treatment": 2, "cost": 4
+      },
+      "critical_metrics": ["strength", "ductility"],
+      "exclude_tool_steels": true,
+      "screening": [
+        {
+          "field": "tensile_strength_mpa",
+          "op": ">=",
+          "value": 80.0,
+          "on_violation": "reject",
+          "on_missing": "warn",
+          "message": "抗拉强度低于 80 MPa，不适合作为金属冲压结构件（初筛）",
+          "missing_message": "缺少抗拉强度数据，无法确认冲压件承载能力"
+        },
+        {
+          "field": "elongation_percent",
+          "op": ">=",
+          "value": 5.0,
+          "on_violation": "reject",
+          "on_missing": "warn",
+          "message": "延伸率低于 5%，冲压成形开裂风险高（初筛）",
+          "missing_message": "缺少延伸率数据，无法确认冲压成形性"
+        },
+        {
+          "field": "hardness_hb",
+          "op": "<=",
+          "value": 350.0,
+          "on_violation": "reject",
+          "on_missing": "ignore",
+          "message": "硬度超过约 350 HB，冲压成形与回弹控制困难（初筛）"
+        }
+      ],
+      "warnings": [
+        "冲压件需结合延伸率、屈强比、加工硬化与回弹评估；高强钢还需检查边部开裂和弯曲半径；库内缺少 r/n 值与成形极限数据。"
+      ],
+      "sources": [
+        {"title": "FormingWorld, Robustness in Stampings Production: Role of Mechanical Properties", "url": "https://formingworld.com/mechanical-properties-robust-stampings-1/"},
+        {"title": "AHSS Guidelines, Bending", "url": "https://ahssinsights.org/forming/forming-modes/bending/"}
+      ]
+    },
+    "high_temp": {
+      "name": "高温零件",
+      "aliases": ["高温件"],
+      "focus": "最高工作温度、低热膨胀、导热、强度保持、抗蠕变/抗氧化与稳定性",
+      "rationale": "高温选材不能只看熔点或短时抗拉强度，必须考虑蠕变/持久强度、氧化与热腐蚀、热膨胀失配和导热；热膨胀系数越低越有利于尺寸稳定。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 3, "hardness": 1, "stiffness": 2, "stability": 4,
+        "fatigue": 2, "wear": 1, "toughness": 2, "impact": 1,
+        "ductility": 1, "corrosion": 3, "lightweight": 1,
+        "machinability": 2, "weldability": 2, "casting": 1,
+        "forging": 1, "heat_treatment": 2, "surface_treatment": 2,
+        "cost": 2, "maintenance_cost": 1, "high_temp": 5,
+        "thermal_conductivity": 3, "thermal_expansion": 3
+      },
+      "critical_metrics": ["high_temp", "strength"],
+      "warnings": [
+        "高温选材还需蠕变/持久强度、抗氧化/热腐蚀及热疲劳数据；库内只有最高工作温度，不能替代蠕变与氧化试验。"
+      ],
+      "sources": [
+        {"title": "U.S. DOE, Materials Selection Considerations for Thermal Process Equipment", "url": "https://www.jms-se.com/uploads/Materials_Selection_Considerations_for_Thermal_Process_Equipment.pdf"},
+        {"title": "Rolled Alloys, Heat Resistant Alloys: Selection and Failure Avoidance", "url": "https://www.rolledalloys.com/wp-content/uploads/Heat-Resistant-Alloys-Selection-and-Failure-Avoidance-rolled-alloys.pdf"}
+      ]
+    },
+    "low_temp": {
+      "name": "低温零件",
+      "aliases": ["低温件"],
+      "focus": "低温韧性/抗脆断、塑性、强度与焊接/热处理质量",
+      "rationale": "低温失效以脆性断裂为主，铁素体/马氏体钢存在韧脆转变，奥氏体不锈钢和镍钢通常具有更好的低温韧性；室温强度或延伸率不能代替低温冲击试验。",
+      "strength_basis": "yield",
+      "weights": {
+        "strength": 3, "hardness": 1, "stiffness": 2, "stability": 2,
+        "fatigue": 2, "wear": 1, "toughness": 5, "impact": 5,
+        "ductility": 5, "corrosion": 2, "lightweight": 1,
+        "machinability": 2, "weldability": 2, "forging": 2,
+        "heat_treatment": 2, "surface_treatment": 1, "cost": 2,
+        "low_temp": 5
+      },
+      "critical_metrics": ["ductility"],
+      "exclude_tool_steels": true,
+      "screening": [
+        {
+          "field": "tensile_strength_mpa",
+          "op": ">=",
+          "value": 80.0,
+          "on_violation": "reject",
+          "on_missing": "warn",
+          "message": "抗拉强度低于 80 MPa，不适合作为低温承载零件（初筛）",
+          "missing_message": "缺少抗拉强度数据，无法确认低温承载能力"
+        },
+        {
+          "field": "hardness_hb",
+          "op": "<=",
+          "value": 450.0,
+          "on_violation": "reject",
+          "on_missing": "ignore",
+          "message": "硬度过高（超过约 450 HB），低温脆断风险高（初筛）"
+        }
+      ],
+      "warnings": [
+        "低温选材关键是低温冲击韧性/韧脆转变温度，不能仅凭室温延伸率判断；库内缺少低温冲击功数据，需按标准核对奥氏体不锈钢、镍钢等。"
+      ],
+      "sources": [
+        {"title": "British Stainless Steel Association, Selection of stainless steels for cryogenic applications", "url": "https://bssa.org.uk/bssa_articles/selection-of-stainless-steels-for-cryogenic-applications/"},
+        {"title": "Qiu et al., Research Progress of Cryogenic Materials for Storage and Transportation of Liquid Hydrogen", "url": "https://www.mdpi.com/2075-4701/11/7/1101"}
+      ]
+    }
+  }
+}
