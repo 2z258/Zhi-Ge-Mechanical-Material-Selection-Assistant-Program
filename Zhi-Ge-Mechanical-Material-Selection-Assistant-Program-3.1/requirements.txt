@@ -1,0 +1,3 @@
+# 基本运行使用 Python 标准库，桌面界面需要 Tcl/Tk。
+# Pillow 可选，用于桌面界面的玻璃效果。
+# XLS 导入额外需要 pywin32 与本机 Excel。
